@@ -12,7 +12,8 @@ function FileIcon({ mimeType }) {
   if (mimeType?.startsWith('image/')) return '🖼️';
   if (mimeType?.startsWith('video/')) return '🎬';
   if (mimeType === 'application/pdf') return '📄';
-  if (mimeType?.includes('zip')) return '🗜️';
+  if (mimeType === 'application/zip' || mimeType?.includes('zip')) return '🗜️';
+  if (mimeType === 'application/x-tar' || mimeType === 'application/gzip' || mimeType?.includes('tar') || mimeType?.includes('gz')) return '📦';
   if (mimeType?.includes('word')) return '📝';
   return '📁';
 }
@@ -21,11 +22,24 @@ export default function Dashboard() {
   const { user, logout } = useAuth();
   const [files, setFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
   const [uploadSuccess, setUploadSuccess] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [copied, setCopied] = useState('');
   const fileInputRef = useRef();
+
+  const deleteFile = async (fileId) => {
+    const confirmed = window.confirm('Delete this file permanently?');
+    if (!confirmed) return;
+
+    try {
+      await api.delete(`/files/${fileId}`);
+      setFiles((prevFiles) => prevFiles.filter((file) => file.uniqueId !== fileId));
+    } catch (err) {
+      console.error('Failed to delete file', err);
+    }
+  };
 
   const fetchFiles = async () => {
     try {
@@ -43,20 +57,37 @@ export default function Dashboard() {
     setUploadError('');
     setUploadSuccess('');
     setUploading(true);
+    setUploadProgress(0);
 
     const formData = new FormData();
     formData.append('file', file);
 
+    const uploadStartTime = Date.now();
+    const MIN_UPLOAD_DURATION = 1500; // 1.5 seconds minimum for animation
+
     try {
       const { data } = await api.post('/files/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (progressEvent) => {
+          const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          setUploadProgress(percentCompleted);
+        },
       });
+
+      // Ensure animation completes
+      const elapsedTime = Date.now() - uploadStartTime;
+      const remainingTime = Math.max(0, MIN_UPLOAD_DURATION - elapsedTime);
+      if (remainingTime > 0) {
+        await new Promise(resolve => setTimeout(resolve, remainingTime));
+      }
+
       setUploadSuccess(data.file.downloadUrl);
       fetchFiles();
     } catch (err) {
       setUploadError(err.response?.data?.error || 'Upload failed.');
     } finally {
       setUploading(false);
+      setUploadProgress(0);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -110,12 +141,16 @@ export default function Dashboard() {
               <>
                 <div className="spinner" />
                 <p>Uploading…</p>
+                <div className="progress-bar-container">
+                  <div className="progress-bar-fill" style={{ width: `${uploadProgress}%` }}></div>
+                </div>
+                <span className="progress-text">{uploadProgress}%</span>
               </>
             ) : (
               <>
                 <div className="upload-icon">↑</div>
                 <p><strong>Drop a file here</strong> or click to browse</p>
-                <span className="upload-hint">Max 10 MB · Images, PDFs, Videos, Docs, ZIPs</span>
+                <span className="upload-hint">Max 10 MB · If larger, compress as ZIP/TAR · Images, PDFs, Videos, Docs, ZIPs, TAR, GZ</span>
               </>
             )}
           </div>
@@ -163,6 +198,9 @@ export default function Dashboard() {
                       </a>
                       <button className="btn-copy small" onClick={() => copyLink(url)}>
                         {copied === url ? '✓' : 'Copy Link'}
+                      </button>
+                      <button className="btn-delete small" onClick={() => deleteFile(file.uniqueId)}>
+                        Delete
                       </button>
                     </div>
                   </div>

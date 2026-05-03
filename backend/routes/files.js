@@ -1,4 +1,5 @@
 const express = require('express');
+const fs = require('fs');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const File = require('../models/File');
@@ -11,7 +12,11 @@ const router = express.Router();
 router.post('/upload', protect, (req, res) => {
   upload.single('file')(req, res, async (err) => {
     if (err) {
-      return res.status(400).json({ error: err.message });
+      let errorMessage = err.message;
+      if (err.code === 'LIMIT_FILE_SIZE' || err.message.includes('too large')) {
+        errorMessage = 'File is too large. Please compress it as ZIP or TAR and try again.';
+      }
+      return res.status(400).json({ error: errorMessage });
     }
 
     if (!req.file) {
@@ -31,7 +36,7 @@ router.post('/upload', protect, (req, res) => {
         userId: req.user._id,
       });
 
-      const downloadUrl = `${req.protocol}://${req.get('host')}/files/${uniqueId}`;
+      const downloadUrl = `${req.protocol}://${req.get('host')}/api/files/${uniqueId}`;
 
       res.status(201).json({
         message: 'File uploaded successfully.',
@@ -59,13 +64,54 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'File not found.' });
     }
 
+    const absolutePath = path.isAbsolute(file.path)
+      ? file.path
+      : path.join(__dirname, '..', file.path);
+
+    if (!fs.existsSync(absolutePath)) {
+      return res.status(404).json({ error: 'File not found on disk.' });
+    }
+
     file.downloadCount += 1;
     await file.save();
 
-    const absolutePath = path.resolve(file.path);
-    res.download(absolutePath, file.originalName);
+    res.download(absolutePath, file.originalName, (err) => {
+      if (err) {
+        console.error('Download error:', err);
+        if (!res.headersSent) {
+          return res.status(500).json({ error: 'Could not download file.' });
+        }
+      }
+    });
   } catch (err) {
+    console.error('Download route error:', err);
     res.status(500).json({ error: 'Could not retrieve file.' });
+  }
+});
+
+// DELETE /files/:id — delete a user's file
+router.delete('/:id', protect, async (req, res) => {
+  try {
+    const file = await File.findOne({ uniqueId: req.params.id, userId: req.user._id });
+
+    if (!file) {
+      return res.status(404).json({ error: 'File not found.' });
+    }
+
+    const absolutePath = path.isAbsolute(file.path)
+      ? file.path
+      : path.join(__dirname, '..', file.path);
+
+    if (fs.existsSync(absolutePath)) {
+      fs.unlinkSync(absolutePath);
+    }
+
+    await file.deleteOne();
+
+    res.json({ message: 'File deleted successfully.' });
+  } catch (err) {
+    console.error('Delete route error:', err);
+    res.status(500).json({ error: 'Could not delete file.' });
   }
 });
 
