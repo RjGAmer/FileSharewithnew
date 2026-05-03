@@ -33,6 +33,11 @@ if (process.env.NODE_ENV === 'production') {
   app.get('*', (req, res) => {
     res.sendFile(path.join(buildPath, 'index.html'));
   });
+} else {
+  // In development, serve a message if frontend is not built
+  app.get('/', (req, res) => {
+    res.json({ message: 'FileShare API - Run npm run build in frontend for UI' });
+  });
 }
 
 // Connect to MongoDB and start server
