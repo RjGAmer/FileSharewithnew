@@ -2,7 +2,7 @@ services:
   - type: web
     name: fileshare-app
     runtime: node
-    startCommand: npm run build && npm start
+    startCommand: npm start
     buildCommand: npm install --prefix backend && npm install --prefix frontend && npm run build --prefix frontend
     envVars:
       - key: NODE_ENV
